@@ -28,7 +28,7 @@ normalization.
 ## Install From GitHub
 
 Pin a released tag. That keeps consuming apps reproducible without publishing
-this package to npm, and tags are immutable (see STANDARDS.md).
+this package to npm, and tags are immutable (see agent_brain/knowledge/shared-package-standards.md).
 
 ```sh
 npm install github:andrewpopov/prisma-tools#v0.4.3
