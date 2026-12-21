@@ -31,14 +31,14 @@ Pin a released tag. That keeps consuming apps reproducible without publishing
 this package to npm, and tags are immutable (see agent_brain/knowledge/shared-package-standards.md).
 
 ```sh
-npm install github:andrewpopov/prisma-tools#v0.4.3
+npm install github:andrewpopov/prisma-tools#v0.4.4
 ```
 
 For deployment environments that should not require Git/SSH credentials, pin
 the public GitHub archive URL for the same tag instead:
 
 ```sh
-npm install https://github.com/andrewpopov/prisma-tools/archive/refs/tags/v0.4.3.tar.gz
+npm install https://github.com/andrewpopov/prisma-tools/archive/refs/tags/v0.4.4.tar.gz
 ```
 
 ## Expected Project Layout
@@ -233,7 +233,9 @@ const config = {
 Set `outputEnv.mode` or `outputEnv.provider` to `null` if the wrapper should not
 write those resolved values back into the command environment.
 
-## Programmatic API
+## API
+
+One entry point: `@andrewpopov/prisma-tools` (`src/index.js`, CommonJS), plus the `prisma-tools` bin (`runCli` with defaults; prints `[prisma-tools] <message>` and exits 1 on error).
 
 ```js
 const {
@@ -247,14 +249,41 @@ const {
 } = require('@andrewpopov/prisma-tools');
 ```
 
-Common uses:
+Running:
 
-- `runCli(argv, runtime)`: run the wrapper and return the child exit status.
-- `resolveContext(options)`: inspect mode, provider, schema, migrations, and
-  database URL without spawning Prisma.
-- `providerFromUrl(databaseUrl, env, envKeys)`: detect SQLite vs PostgreSQL.
-- `resolveMode(explicitMode, env, envKeys)`: detect dev vs prod mode.
-- `absoluteSqliteUrl(databaseUrl, cwd)`: rewrite relative SQLite `file:` URLs.
+- `runCli(argv = process.argv.slice(2), runtime: PrismaToolsRuntime = {}): number`: resolves the context, appends `--schema` where applicable, spawns Prisma (or the `exec` command) and returns the child exit status. Throws `exec requires a command to run.` for a bare `exec`, and a timeout error naming the command and the bound when a spawn exceeds it. Prints a `[prisma-tools] mode=... provider=... schema=... migrations=...` line unless `--quiet`. Creates the SQLite file before `migrate deploy` or `migrate status`.
+- `resolveContext(options?: { argv, cwd, env, config }): ResolvedPrismaToolsContext`: loads env files, resolves mode and provider, and returns `{ mode, provider, schema, migrations, schemaPath, databaseUrl, options }`. Mutates `env` (see Contract below). With no `DATABASE_URL`, `format`, `generate`, `validate` and `exec` default to `defaultSqliteUrl`.
+- `DEFAULT_COMMAND_TIMEOUT_MS: number`: `1_800_000` (30 minutes), the bound on every spawned command.
+- `resolveCommandTimeoutMs(value?: number | string | null, env = process.env): number`: `value`, else `env.PRISMA_TOOLS_COMMAND_TIMEOUT_MS`, else the default. Throws `commandTimeoutMs must be an integer >= 1 (milliseconds)` (or the same text for the env var name) for a non-integer or zero value.
+
+Config, args and env:
+
+- `mergeConfig(config?: PrismaToolsConfig): Required<PrismaToolsConfig>`: defaults merged under the caller's config (see Configuration).
+- `parseArgs(argv: string[]): ParsedPrismaToolsArgs`: strips leading `--prod|--production`, `--dev|--development` and `--quiet`; the rest is `prismaArgs` (`['--help']` when empty).
+- `firstEnvValue(env, keys?: string[]): string | undefined`: the first truthy value; a blank value falls through.
+- `resolveMode(explicitMode?, env = process.env, envKeys = ['PRISMA_TOOLS_ENV', 'PRISMA_ENV']): 'dev' | 'prod'`: explicit mode, else env, else `NODE_ENV=production` means `prod`, else `dev`. Throws `Unsupported explicit Prisma mode "<x>". Expected dev, development, prod, or production.`
+- `providerFromUrl(databaseUrl?, env = process.env, envKeys = ['PRISMA_TOOLS_DATABASE_PROVIDER', 'DATABASE_PROVIDER']): 'sqlite' | 'postgresql'`: explicit provider first (`postgres` becomes `postgresql`), else the URL scheme (`file:` or no URL is SQLite). Throws `Unsupported explicit database provider "<x>". Expected sqlite, postgres, or postgresql.` or `Unsupported DATABASE_URL scheme. Expected file:, postgres://, or postgresql://.`
+- `loadEnvFile(filePath, { env, originalEnvKeys, override = false, fsImpl }): boolean`: reads a dotenv file into `env`, skipping keys in `originalEnvKeys`; returns `false` when the file is missing.
+
+SQLite and exec helpers:
+
+- `absoluteSqliteUrl(databaseUrl: string | undefined, cwd: string): string | undefined`: rewrites a relative `file:` URL to an absolute one (query kept); `:memory:` and non-`file:` URLs are returned unchanged.
+- `defaultSqliteUrl(cwd: string, config?): string`: `file:` plus `defaultSqlitePath` resolved against `cwd`.
+- `sqliteDatabasePath(databaseUrl, schemaPath): string | null`: the database file path (relative paths resolve against the schema's directory); `null` for non-SQLite or `:memory:`.
+- `ensureSqliteDatabaseFile(databaseUrl, schemaPath, fsImpl?): void`: creates the file and parent directories when missing.
+- `isNextBuildCommand(commandArgs: string[]): boolean`: `next build` or `npx next build`.
+- `buildExecEnv(commandArgs, cwd, env = process.env): NodeJS.ProcessEnv`: for a Next build, a copy of `env` with an absolute `DATABASE_URL` and `NODE_ENV=production`; otherwise `env` itself.
+- `hasSchemaArg(prismaArgs: string[]): boolean`: `--schema <x>` or `--schema=<x>` present.
+- `shouldAppendSchemaArg(prismaArgs: string[]): boolean`: true for `generate`, `validate`, `format`, `studio`, `migrate deploy|dev|reset|resolve|status` and `db pull|push` without a schema arg.
+- `appendSchemaArg(prismaArgs: string[], schema: string): string[]`: adds `--schema <schema>` when `shouldAppendSchemaArg`.
+
+Types (`src/index.d.ts`):
+
+- `PrismaToolsMode`: `'dev' | 'prod'`. `PrismaProvider`: `'sqlite' | 'postgresql'`.
+- `PrismaToolsConfig`: the Configuration fields.
+- `ParsedPrismaToolsArgs`: `mode`, `quiet`, `prismaArgs`.
+- `ResolvedPrismaToolsContext`: the `resolveContext` result.
+- `PrismaToolsRuntime`: `cwd?`, `env?`, `fs?`, `spawnSync?`, `stdout?`, `config?`, `platform?`, `commandTimeoutMs?` (overrides `PRISMA_TOOLS_COMMAND_TIMEOUT_MS`).
 
 The `runtime` object accepted by `runCli` is primarily for tests and shims:
 
